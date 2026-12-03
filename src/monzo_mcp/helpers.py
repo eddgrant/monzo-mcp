@@ -51,26 +51,14 @@ SPENDING_ACCOUNT_TYPES = ("personal", "joint")
 def account_label(acct: dict, account_type: str) -> str:
     """The name a balance snapshot is recorded under.
 
-    A login can hold more than one child's account, so theirs carry the
-    child's first name, which is what tells their snapshots apart.
+    A login can hold more than one child's account, and Monzo lists the parent
+    as the holder of each and names the child nowhere, so theirs carry the
+    account ID, the one thing that tells their snapshots apart.
     """
     label = f"Monzo {account_type.title()}"
-    names = owner_names(acct)
-    if account_type == "kids" and names:
-        label += f" ({', '.join(names)})"
+    if account_type == "kids":
+        label += f" ({acct['id']})"
     return label
-
-
-def owner_names(acct: dict) -> list[str]:
-    """The account holders' preferred first names, as Monzo lists them."""
-    owners = acct.get("owners")
-    if not isinstance(owners, list):
-        return []
-    return [
-        o["preferred_first_name"]
-        for o in owners
-        if isinstance(o, dict) and isinstance(o.get("preferred_first_name"), str)
-    ]
 
 
 def pence_to_pounds(pence: int) -> float:

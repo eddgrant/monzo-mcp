@@ -23,17 +23,22 @@ ACCOUNTS = [
 REWARDS = {"id": "acc_rewards", "type": "uk_rewards", "closed": False}
 
 FLEX = {"id": "acc_flex", "type": "uk_monzo_flex", "closed": False}
+# Monzo lists the parent as the holder of each child's account and names the
+# child nowhere, so both carry the same owner.
+PARENT = [{"user_id": "user_parent", "preferred_first_name": "Pat"}]
 KID_A = {
     "id": "acc_kid_a",
     "type": "uk_retail_young",
     "closed": False,
-    "owners": [{"user_id": "user_a", "preferred_first_name": "Alex"}],
+    "created": "2024-08-01T10:00:00.000Z",
+    "owners": PARENT,
 }
 KID_B = {
     "id": "acc_kid_b",
     "type": "uk_retail_young",
     "closed": False,
-    "owners": [{"user_id": "user_b", "preferred_first_name": "Sam"}],
+    "created": "2026-03-01T10:00:00.000Z",
+    "owners": PARENT,
 }
 
 POTS = {
@@ -159,13 +164,13 @@ class TestFlexAndChildrenAccounts(unittest.TestCase):
         accounts.start()
         self.addCleanup(accounts.stop)
 
-    def test_listing_names_flex_and_kids_with_their_holders(self):
+    def test_listing_names_flex_and_kids_with_their_opening_dates(self):
         result = _call(account_tools.monzo_list_accounts)
         by_id = {a["id"]: a for a in result}
         self.assertEqual(by_id["acc_flex"]["type"], "flex")
         self.assertEqual(
-            [(by_id[i]["type"], by_id[i]["owners"]) for i in ("acc_kid_a", "acc_kid_b")],
-            [("kids", ["Alex"]), ("kids", ["Sam"])],
+            [(by_id[i]["type"], by_id[i]["created"]) for i in ("acc_kid_a", "acc_kid_b")],
+            [("kids", KID_A["created"]), ("kids", KID_B["created"])],
         )
 
     def test_the_one_flex_account_resolves_by_type(self):
@@ -177,8 +182,14 @@ class TestFlexAndChildrenAccounts(unittest.TestCase):
         with self.assertRaises(Exception) as caught:
             _call(account_tools.monzo_list_pots, account_type="kids")
         said = str(caught.exception)
-        for expected in ("account_id", "acc_kid_a (Alex)", "acc_kid_b (Sam)"):
+        # By ID and opening date: the holder is the same parent on both.
+        for expected in (
+            "account_id",
+            "acc_kid_a (opened 2024-08-01)",
+            "acc_kid_b (opened 2026-03-01)",
+        ):
             self.assertIn(expected, said)
+        self.assertNotIn("Pat", said)
 
     def test_an_account_id_picks_one_child(self):
         saved = []
@@ -187,10 +198,14 @@ class TestFlexAndChildrenAccounts(unittest.TestCase):
         self.assertEqual([p["name"] for p in result["pots"]], ["Holiday Money"])
         self.assertEqual(saved, [("kids", "Holiday Money", 1000)])
 
-    def test_a_childs_balance_snapshot_carries_their_name(self):
+    def test_each_childs_balance_snapshot_carries_its_account_id(self):
         saved = []
-        _call(account_tools.monzo_get_balance, saved=saved, account_id="acc_kid_a")
-        self.assertEqual(saved, [("kids", "Monzo Kids (Alex)", 1234)])
+        for account_id in ("acc_kid_a", "acc_kid_b"):
+            _call(account_tools.monzo_get_balance, saved=saved, account_id=account_id)
+        self.assertEqual(
+            saved,
+            [("kids", "Monzo Kids (acc_kid_a)", 1234), ("kids", "Monzo Kids (acc_kid_b)", 1234)],
+        )
 
     def test_an_account_id_outside_the_synced_types_is_refused(self):
         with patch(f"{__name__}.ACCOUNTS", [REWARDS, *ACCOUNTS]):

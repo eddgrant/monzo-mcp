@@ -18,13 +18,13 @@ Unlike other Monzo MCP implementations that use raw bearer tokens (which expire 
 - **Spending analysis** - category breakdowns, top merchants, month-over-month comparison
 - **Transaction search** - search by merchant, payee (counterparty), description, or notes across cached history
 - **Counterparty details** - bank transfers (faster payments, p2p, Bacs) are cached with the payee's name, sort code, and account number
-- **Current, joint, Flex and children's accounts** - each is synced under its own `account_type` (`personal`, `joint`, `flex`, `kids`), and any tool can be pointed at one account by its ID, which is how two children's accounts are told apart. Spending totals count the current and joint accounts unless asked for another: a Flex repayment and a child's top-up are already debits on the current account
+- **Current, joint, Flex and children's accounts** - each is synced under its own `account_type` (`personal`, `joint`, `flex`, `kids`), and any tool can be pointed at one account by its ID, which is how two children's accounts are told apart: Monzo lists the parent as the holder of each and names the child nowhere. Spending totals count the current and joint accounts unless asked for another: a Flex repayment and a child's top-up are already debits on the current account
 
 ## Tools
 
 | Tool | Description | Data source |
 |------|-------------|-------------|
-| `monzo_list_accounts` | List accounts with types, IDs and holders' first names | Live API |
+| `monzo_list_accounts` | List accounts with types and IDs | Live API |
 | `monzo_get_balance` | Current balance and spend today | Live API |
 | `monzo_list_pots` | Savings pots and balances | Live API |
 | `monzo_sync` | Sync transactions to local cache | Live API -> SQLite |

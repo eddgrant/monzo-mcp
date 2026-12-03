@@ -703,7 +703,7 @@ class TestFlexAndChildrenAccounts(unittest.TestCase):
             {
                 "id": "acc_kid",
                 "type": "uk_retail_young",
-                "owners": [{"user_id": "user_kid", "preferred_first_name": "Alex"}],
+                "owners": [{"user_id": "user_parent", "preferred_first_name": "Pat"}],
             },
         ]
         fake = _FakeApi(accounts, TestAccountSelection()._txns_one_each())
@@ -722,7 +722,7 @@ class TestFlexAndChildrenAccounts(unittest.TestCase):
         )
         self.assertEqual(
             {r[0] for r in reopened.execute("SELECT name FROM balances")},
-            {"Monzo Personal", "Monzo Flex", "Monzo Kids (Alex)"},
+            {"Monzo Personal", "Monzo Flex", "Monzo Kids (acc_kid)"},
         )
 
     def test_rows_cached_as_personal_take_their_accounts_type(self):

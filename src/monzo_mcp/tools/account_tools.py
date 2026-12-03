@@ -12,7 +12,6 @@ from ..helpers import (
     AccountType,
     account_label,
     format_response,
-    owner_names,
     pence_to_pounds,
     require_auth,
 )
@@ -57,7 +56,7 @@ def _resolve_account(account_type: str, account_id: str | None = None) -> tuple[
         raise AccountNotFound(f"No open {account_type} account found")
     if len(matches) > 1:
         choices = "; ".join(
-            f"{acct['id']} ({', '.join(owner_names(acct)) or 'no name'})" for acct, _ in matches
+            f"{acct['id']} (opened {str(acct.get('created') or '?')[:10]})" for acct, _ in matches
         )
         raise AmbiguousAccount(
             f"More than one open {account_type} account. Pass account_id, one of: {choices}"
@@ -68,12 +67,14 @@ def _resolve_account(account_type: str, account_id: str | None = None) -> tuple[
 @mcp.tool(structured_output=False)
 @require_auth
 async def monzo_list_accounts() -> str:
-    """List all Monzo accounts with their types, IDs and holders' first names.
+    """List all Monzo accounts with their types, IDs and opening dates.
 
     Returns account details including whether each is personal, joint, flex
     (Monzo Flex) or kids (a child's account), and whether it is open or closed.
     Any other kind of account keeps Monzo's own type name (e.g. "uk_rewards")
-    and is not synced. The first names tell children's accounts apart.
+    and is not synced. Monzo names the parent as the holder of a child's
+    account and the child nowhere, so the ID and opening date tell children's
+    accounts apart.
     """
     data = await anyio.to_thread.run_sync(_get_accounts)
     accounts = []
@@ -82,7 +83,6 @@ async def monzo_list_accounts() -> str:
             {
                 "id": acct["id"],
                 "type": ACCOUNT_TYPES.get(acct.get("type"), acct.get("type")),
-                "owners": owner_names(acct),
                 "closed": acct.get("closed", False),
                 "created": acct.get("created"),
             }
