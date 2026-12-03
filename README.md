@@ -145,6 +145,19 @@ Credential files (created by `monzo-mcp auth`):
 - `config/monzo_client.json` - OAuth client ID and secret
 - `config/monzo_tokens.json` - Access and refresh tokens (auto-refreshed)
 
+### Account nicknames
+
+Monzo lists a parent as the holder of each child's account and names the child nowhere, so children's accounts differ only by ID. To name them, create `account_nicknames.json` in the config directory, mapping account IDs (from `monzo_list_accounts`) to names:
+
+```json
+{
+  "acc_0000AbCdEfGh": "Alex",
+  "acc_0000IjKlMnOp": "Sam"
+}
+```
+
+Any account can have one. A nickname then appears on that account in every tool's results, and any `account_id` argument accepts it in place of the ID, whatever its case. The file is read on every call, so edits apply without a restart. A missing or unreadable file means no nicknames. Give each account a different nickname: one shared by two accounts is refused rather than guessed at. The file stays on your machine, in the gitignored config directory.
+
 ## Monzo SCA window
 
 Monzo's Strong Customer Authentication (SCA) limits transaction history access:

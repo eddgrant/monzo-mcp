@@ -16,6 +16,7 @@ from ..helpers import (
     require_auth,
 )
 from ..mcp_instance import mcp
+from ..nicknames import load_nicknames, resolve_account_id
 
 # Cache account list to avoid repeated /accounts API calls
 _accounts_cache = None
@@ -33,14 +34,20 @@ def _get_accounts() -> list[dict]:
     return _accounts_cache
 
 
-def _resolve_account(account_type: str, account_id: str | None = None) -> tuple[dict, str]:
-    """Find the one open account a tool acts on. Returns (account, account_type).
+def _resolve_account(
+    account_type: str, account_id: str | None = None
+) -> tuple[dict, str, str | None]:
+    """Find the one open account a tool acts on.
 
-    `account_id` names it outright, and `account_type` is then not consulted.
+    Returns (account, account_type, nickname), the nickname None when unset.
+    `account_id` names it outright, by ID or by nickname, and `account_type`
+    is then not consulted.
     Otherwise the type must name exactly one open account: a parent's login
     can list several children's accounts, and picking the first would answer
     for whichever child Monzo happens to list first.
     """
+    nicknames = load_nicknames()
+    account_id = resolve_account_id(account_id, nicknames)
     open_accounts = [
         (acct, ACCOUNT_TYPES[acct.get("type")])
         for acct in _get_accounts()
@@ -49,19 +56,32 @@ def _resolve_account(account_type: str, account_id: str | None = None) -> tuple[
     if account_id is not None:
         for acct, atype in open_accounts:
             if acct["id"] == account_id:
-                return acct, atype
+                return acct, atype, nicknames.get(acct["id"])
         raise AccountNotFound(f"No open account with ID {account_id!r} found")
     matches = [(acct, atype) for acct, atype in open_accounts if atype == account_type]
     if not matches:
         raise AccountNotFound(f"No open {account_type} account found")
     if len(matches) > 1:
         choices = "; ".join(
-            f"{acct['id']} (opened {str(acct.get('created') or '?')[:10]})" for acct, _ in matches
+            f"{acct['id']} ({_describe(acct, nicknames.get(acct['id']))})" for acct, _ in matches
         )
         raise AmbiguousAccount(
             f"More than one open {account_type} account. Pass account_id, one of: {choices}"
         )
-    return matches[0]
+    acct, atype = matches[0]
+    return acct, atype, nicknames.get(acct["id"])
+
+
+def _describe(acct: dict, nickname: str | None) -> str:
+    opened = f"opened {str(acct.get('created') or '?')[:10]}"
+    return f"{nickname}, {opened}" if nickname else opened
+
+
+def _named(result: dict, nickname: str | None) -> dict:
+    """`result` with the account's nickname, when it has one."""
+    if nickname:
+        result["nickname"] = nickname
+    return result
 
 
 @mcp.tool(structured_output=False)
@@ -74,18 +94,23 @@ async def monzo_list_accounts() -> str:
     Any other kind of account keeps Monzo's own type name (e.g. "uk_rewards")
     and is not synced. Monzo names the parent as the holder of a child's
     account and the child nowhere, so the ID and opening date tell children's
-    accounts apart.
+    accounts apart, and so does a `nickname`, present on any account given one
+    in account_nicknames.json.
     """
     data = await anyio.to_thread.run_sync(_get_accounts)
+    nicknames = load_nicknames()
     accounts = []
     for acct in data:
         accounts.append(
-            {
-                "id": acct["id"],
-                "type": ACCOUNT_TYPES.get(acct.get("type"), acct.get("type")),
-                "closed": acct.get("closed", False),
-                "created": acct.get("created"),
-            }
+            _named(
+                {
+                    "id": acct["id"],
+                    "type": ACCOUNT_TYPES.get(acct.get("type"), acct.get("type")),
+                    "closed": acct.get("closed", False),
+                    "created": acct.get("created"),
+                },
+                nicknames.get(acct["id"]),
+            )
         )
     return format_response(accounts)
 
@@ -99,15 +124,15 @@ async def monzo_get_balance(
 
     Args:
         account_type: "personal", "joint", "flex" or "kids" (default: "personal")
-        account_id: One account's ID, from monzo_list_accounts. Needed when the
-            login holds more than one account of the type, such as two children's;
-            account_type is then not consulted.
+        account_id: One account's ID, from monzo_list_accounts, or its nickname.
+            Needed when the login holds more than one account of the type, such
+            as two children's; account_type is then not consulted.
 
     Returns balance, spend today, and currency. Also records a balance snapshot.
     """
 
     def _fetch():
-        acct, atype = _resolve_account(account_type, account_id)
+        acct, atype, nickname = _resolve_account(account_type, account_id)
         bal = api.get(f"/balance?account_id={acct['id']}")
         db = get_db()
         try:
@@ -120,14 +145,17 @@ async def monzo_get_balance(
             )
         finally:
             db.close()
-        return {
-            "account_type": atype,
-            "account_id": acct["id"],
-            "balance": pence_to_pounds(bal["balance"]),
-            "total_balance": pence_to_pounds(bal.get("total_balance", bal["balance"])),
-            "spend_today": pence_to_pounds(bal.get("spend_today", 0)),
-            "currency": bal.get("currency", "GBP"),
-        }
+        return _named(
+            {
+                "account_type": atype,
+                "account_id": acct["id"],
+                "balance": pence_to_pounds(bal["balance"]),
+                "total_balance": pence_to_pounds(bal.get("total_balance", bal["balance"])),
+                "spend_today": pence_to_pounds(bal.get("spend_today", 0)),
+                "currency": bal.get("currency", "GBP"),
+            },
+            nickname,
+        )
 
     result = await anyio.to_thread.run_sync(_fetch)
     return format_response(result)
@@ -142,16 +170,16 @@ async def monzo_list_pots(
 
     Args:
         account_type: "personal", "joint", "flex" or "kids" (default: "personal")
-        account_id: One account's ID, from monzo_list_accounts. Needed when the
-            login holds more than one account of the type, such as two children's;
-            account_type is then not consulted.
+        account_id: One account's ID, from monzo_list_accounts, or its nickname.
+            Needed when the login holds more than one account of the type, such
+            as two children's; account_type is then not consulted.
 
     Returns the account the pots belong to, plus pot names and balances.
     Also records balance snapshots.
     """
 
     def _fetch():
-        acct, atype = _resolve_account(account_type, account_id)
+        acct, atype, nickname = _resolve_account(account_type, account_id)
         data = api.get(f"/pots?current_account_id={acct['id']}")
         db = get_db()
         try:
@@ -173,7 +201,7 @@ async def monzo_list_pots(
             db.close()
         # Naming the resolved account keeps an empty list from reading as
         # "no pots" when the caller meant a different account
-        return {"account_type": atype, "account_id": acct["id"], "pots": pots}
+        return _named({"account_type": atype, "account_id": acct["id"], "pots": pots}, nickname)
 
     result = await anyio.to_thread.run_sync(_fetch)
     return format_response(result)

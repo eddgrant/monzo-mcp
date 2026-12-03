@@ -19,6 +19,7 @@ DB_PATH = Path(os.environ.get("MONZO_MCP_DB_PATH", _PACKAGE_ROOT / "monzo.db"))
 # Credential file paths
 MONZO_CLIENT_PATH = CONFIG_DIR / "monzo_client.json"
 MONZO_TOKENS_PATH = CONFIG_DIR / "monzo_tokens.json"
+ACCOUNT_NICKNAMES_PATH = CONFIG_DIR / "account_nicknames.json"
 
 # Monzo API
 MONZO_API_BASE = "https://api.monzo.com"

@@ -18,6 +18,7 @@ from ..helpers import (
     require_auth,
 )
 from ..mcp_instance import mcp
+from ..nicknames import load_nicknames, resolve_account_id
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +34,11 @@ FALLBACK_DAYS = 89
 SCA_REQUIRED_MARK = "sca_required"
 
 
-def _format_transaction(row) -> dict:
-    """Format a DB row as a transaction dict with amounts in pounds."""
+def _format_transaction(row, nicknames: dict[str, str] | None = None) -> dict:
+    """Format a DB row as a transaction dict with amounts in pounds.
+
+    Carries the account's nickname when `nicknames` gives it one.
+    """
     result = {
         "id": row["id"],
         "account_type": row["account_type"],
@@ -49,6 +53,8 @@ def _format_transaction(row) -> dict:
         "notes": row["notes"] or None,
         "settled": row["settled"] or None,
     }
+    if nicknames and row["account_id"] in nicknames:
+        result["nickname"] = nicknames[row["account_id"]]
     if row["counterparty_name"]:
         result["counterparty"] = {
             key: row[f"counterparty_{key}"]
@@ -435,13 +441,15 @@ async def monzo_list_transactions(
         category: Exact category match, e.g. "groceries", "eating_out", "transport"
         merchant: Merchant name search (case-insensitive, partial match)
         limit: Max results (default 50)
-        account_id: One account's ID, from monzo_list_accounts, such as one
-            child's account (default: all)
+        account_id: One account's ID, from monzo_list_accounts, or its
+            nickname, such as one child's account (default: all)
     """
     if since is not None:
         since = parse_day(since, "since")
     if before is not None:
         before = parse_day(before, "before")
+    nicknames = load_nicknames()
+    account_id = resolve_account_id(account_id, nicknames)
 
     def _query():
         auto_sync_if_stale()
@@ -484,7 +492,7 @@ async def monzo_list_transactions(
                 {
                     "account_type": account_type,
                     "account_id": account_id,
-                    "transactions": [_format_transaction(r) for r in rows],
+                    "transactions": [_format_transaction(r, nicknames) for r in rows],
                 }
             )
         finally:
@@ -521,13 +529,15 @@ async def monzo_search_transactions(
         since: Start date, e.g. "2026-01-01" (inclusive)
         before: End date, e.g. "2026-02-01" (exclusive)
         limit: Max results (default 30)
-        account_id: One account's ID, from monzo_list_accounts, such as one
-            child's account (default: all)
+        account_id: One account's ID, from monzo_list_accounts, or its
+            nickname, such as one child's account (default: all)
     """
     if since is not None:
         since = parse_day(since, "since")
     if before is not None:
         before = parse_day(before, "before")
+    nicknames = load_nicknames()
+    account_id = resolve_account_id(account_id, nicknames)
 
     def _query_db():
         auto_sync_if_stale()
@@ -567,7 +577,7 @@ async def monzo_search_transactions(
                 {
                     "account_type": account_type,
                     "account_id": account_id,
-                    "transactions": [_format_transaction(r) for r in rows],
+                    "transactions": [_format_transaction(r, nicknames) for r in rows],
                 }
             )
         finally:

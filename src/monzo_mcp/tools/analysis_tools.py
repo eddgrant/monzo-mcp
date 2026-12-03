@@ -14,6 +14,7 @@ from ..helpers import (
     require_auth,
 )
 from ..mcp_instance import mcp
+from ..nicknames import resolve_account_id
 from .transaction_tools import auto_sync_if_stale, no_transactions_error
 
 
@@ -63,11 +64,12 @@ async def monzo_spending(
         account_type: "personal", "joint", "flex" or "kids" (default: personal
             and joint)
         detail: If true, return individual transactions instead of category summary
-        account_id: One account's ID, from monzo_list_accounts, such as one
-            child's account
+        account_id: One account's ID, from monzo_list_accounts, or its
+            nickname, such as one child's account
     """
     if month is not None:
         month = parse_month(month)
+    account_id = resolve_account_id(account_id)
 
     def _analyse():
         auto_sync_if_stale()

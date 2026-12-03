@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Flex and children's accounts are synced and resolved, as `account_type` `flex` (Monzo's `uk_monzo_flex`) and `kids` (`uk_retail_young`). A parent's login lists each child's account and the API serves its balance, pots and transactions. Rows cached as `personal` from these accounts by a version before 0.10.0 take the account's type on the next sync.
+- Account nicknames, from an optional `account_nicknames.json` in the config directory that maps account IDs to names. Monzo names a child nowhere on their account, so this is how children's accounts get names. A nickname appears on its account in every tool's results, in the choices offered when a type names more than one account, and is accepted wherever an `account_id` is. The file is read on every call. See the README's "Account nicknames".
 - An `account_id` argument on `monzo_get_balance`, `monzo_list_pots`, `monzo_list_transactions`, `monzo_search_transactions` and `monzo_spending`, which picks one account. Results echo it, and each listed transaction carries its `account_id`. A child's balance snapshots are recorded under its account ID, since Monzo lists the parent as the holder of each child's account and names the child nowhere.
 
 ### Changed

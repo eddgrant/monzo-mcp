@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import monzo_mcp
-from monzo_mcp import auth, config, db, helpers
+from monzo_mcp import auth, config, db, helpers, nicknames
 from monzo_mcp.errors import MonzoError
 from tests import isolated_files
 
@@ -59,6 +59,9 @@ def test_the_suite_cannot_see_real_credentials_or_the_real_database(tmp_path_fac
         assert module.CONFIG_DIR.is_relative_to(base), module.__name__
     for module in (config, db):
         assert module.DB_PATH.is_relative_to(base), module.__name__
+    # The nicknames file holds real children's names on a real install.
+    for module in (config, nicknames):
+        assert module.ACCOUNT_NICKNAMES_PATH.is_relative_to(base), module.__name__
     # `config.py` derives the credential paths from the config directory, so a
     # fixture that isolates them into unrelated directories would run the
     # suite against a layout production cannot produce.
@@ -83,11 +86,18 @@ def test_only_the_expected_modules_hold_a_config_path():
         "auth.py": ["CONFIG_DIR", "MONZO_CLIENT_PATH", "MONZO_TOKENS_PATH"],
         "db.py": ["DB_PATH"],
         "helpers.py": ["MONZO_CLIENT_PATH", "MONZO_TOKENS_PATH"],
+        "nicknames.py": ["ACCOUNT_NICKNAMES_PATH"],
     }
     # `CONFIG_DIR` is watched because a path built from it at import - which
     # `auth` already imports - reaches the real directory with nothing else
     # complaining.
-    watched = {"CONFIG_DIR", "DB_PATH", "MONZO_CLIENT_PATH", "MONZO_TOKENS_PATH"}
+    watched = {
+        "ACCOUNT_NICKNAMES_PATH",
+        "CONFIG_DIR",
+        "DB_PATH",
+        "MONZO_CLIENT_PATH",
+        "MONZO_TOKENS_PATH",
+    }
     # Both spellings of the same import, and keyed by path rather than by
     # stem, so a future `tools/db.py` cannot merge into `db`'s entry.
     modules = ("config", f"{monzo_mcp.__name__}.config")

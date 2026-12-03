@@ -39,5 +39,9 @@ class AmbiguousAccount(MonzoError, ValueError):
     """
 
 
+class AmbiguousNickname(MonzoError, ValueError):
+    """A nickname given for an account that more than one account carries."""
+
+
 class InvalidDateError(MonzoError, ValueError):
     """A date or month argument a tool will not query with."""

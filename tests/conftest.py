@@ -7,7 +7,7 @@ import urllib.request
 
 import pytest
 
-from monzo_mcp import auth, config, db, helpers
+from monzo_mcp import auth, config, db, helpers, nicknames
 from tests import isolated_files
 
 #: The modules that bind a path at import and so keep their own copy of it -
@@ -16,6 +16,7 @@ from tests import isolated_files
 _CREDENTIAL_HOLDERS = (config, auth, helpers)
 _CONFIG_DIR_HOLDERS = (config, auth)
 _DATABASE_HOLDERS = (config, db)
+_NICKNAME_HOLDERS = (config, nicknames)
 
 
 @pytest.fixture(autouse=True)
@@ -35,6 +36,10 @@ def _no_real_credentials(tmp_path_factory, monkeypatch):
         monkeypatch.setattr(module, "CONFIG_DIR", isolated_config)
     for module in _DATABASE_HOLDERS:
         monkeypatch.setattr(module, "DB_PATH", empty / "monzo.db")
+    for module in _NICKNAME_HOLDERS:
+        monkeypatch.setattr(
+            module, "ACCOUNT_NICKNAMES_PATH", isolated_config / "account_nicknames.json"
+        )
     monkeypatch.setattr(isolated_files, "ROOT", empty)
     # A grant held after a failed save outlives the test that failed the save.
     monkeypatch.setattr(auth, "_unsaved", None)
