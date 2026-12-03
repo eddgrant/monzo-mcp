@@ -11,6 +11,7 @@ from ..db import get_db, get_last_sync_attempt, log_sync, save_balance
 from ..helpers import (
     ACCOUNT_TYPES,
     AccountType,
+    account_label,
     format_response,
     parse_day,
     pence_to_pounds,
@@ -37,6 +38,7 @@ def _format_transaction(row) -> dict:
     result = {
         "id": row["id"],
         "account_type": row["account_type"],
+        "account_id": row["account_id"],
         "date": row["created"][:10],
         "created": row["created"],
         "amount": pence_to_pounds(row["amount"]),
@@ -77,7 +79,7 @@ def run_sync(account_type: str | None = None, since: str | None = None) -> dict:
     deduplication automatically. Declined card attempts are not stored.
 
     Args:
-        account_type: "personal", "joint", or None to sync both
+        account_type: "personal", "joint", "flex", "kids", or None to sync all
         since: Optional ISO date ("2026-01-01") or datetime ("2026-01-01T14:30:00Z")
             to start the backfill from, overriding last-sync resumption. Reaching
             beyond ~90 days only works inside the post-auth SCA window; outside it
@@ -131,14 +133,22 @@ def run_sync(account_type: str | None = None, since: str | None = None) -> dict:
             if account_type and atype != account_type:
                 continue
 
-            detail = {"account_type": atype}
+            # Rows cached before this type was synced were filed as personal.
+            # The account ID is what they belong to, so it decides.
+            db.execute(
+                "UPDATE monzo_transactions SET account_type = ? "
+                "WHERE account_id = ? AND account_type IS NOT ?",
+                (atype, acct_id, atype),
+            )
+
+            detail = {"account_type": atype, "account_id": acct_id}
 
             try:
                 bal = api.get(f"/balance?account_id={acct_id}")
                 save_balance(
                     db,
                     atype,
-                    f"Monzo {atype.title()}",
+                    account_label(acct, atype),
                     bal["balance"],
                     bal.get("currency", "GBP"),
                 )
@@ -271,8 +281,8 @@ def run_sync(account_type: str | None = None, since: str | None = None) -> dict:
 
             total_added += added
             total_in_db = db.execute(
-                "SELECT COUNT(*) FROM monzo_transactions WHERE account_type = ?",
-                (atype,),
+                "SELECT COUNT(*) FROM monzo_transactions WHERE account_id = ?",
+                (acct_id,),
             ).fetchone()[0]
             detail["transactions_upserted"] = added
             detail["total_in_db"] = total_in_db
@@ -287,6 +297,7 @@ def run_sync(account_type: str | None = None, since: str | None = None) -> dict:
                 JOIN monzo_transactions b ON a.amount = b.amount
                     AND a.merchant_name = b.merchant_name
                     AND a.account_type = b.account_type
+                    AND a.account_id IS b.account_id
                     AND a.id != b.id
                     AND ABS(JULIANDAY(a.created) - JULIANDAY(b.created)) < 0.01
                 WHERE a.merchant_name IS NOT NULL
@@ -380,11 +391,12 @@ async def monzo_sync(account_type: AccountType | None = None, since: str | None 
 
     Fetches up to 11 months of history (within SCA window) or falls back to
     the last-synced timestamp / 90 days. Handles pagination and auth-hold
-    deduplication automatically. Declined card attempts are not stored. Only
-    current and joint accounts are synced; any other is listed as skipped.
+    deduplication automatically. Declined card attempts are not stored.
+    Current, joint, Flex and children's accounts are synced; any other is
+    listed as skipped.
 
     Args:
-        account_type: "personal", "joint", or None to sync both
+        account_type: "personal", "joint", "flex", "kids", or None to sync all
         since: Optional ISO date ("2026-01-01") or datetime ("2026-01-01T14:30:00Z")
             to start the backfill from, overriding last-sync resumption. Reaching
             beyond ~90 days only works inside the post-auth SCA window.
@@ -402,6 +414,7 @@ async def monzo_list_transactions(
     category: str | None = None,
     merchant: str | None = None,
     limit: int = 50,
+    account_id: str | None = None,
 ) -> str:
     """List transactions from the local cache.
 
@@ -411,16 +424,19 @@ async def monzo_list_transactions(
     (faster payments, p2p, bacs) include a `counterparty` object with the payee
     name and, where the scheme provides them, sort code and account number.
 
-    Returns `{"account_type": ..., "transactions": [...]}`, where account_type
-    echoes the filter applied and is null when unfiltered.
+    Returns `{"account_type": ..., "account_id": ..., "transactions": [...]}`,
+    where account_type and account_id echo the filters applied and are null
+    when unfiltered. Each transaction names the account it belongs to.
 
     Args:
-        account_type: "personal" or "joint" (default: all)
+        account_type: "personal", "joint", "flex" or "kids" (default: all)
         since: Start date, e.g. "2026-01-01" (inclusive)
         before: End date, e.g. "2026-02-01" (exclusive)
         category: Exact category match, e.g. "groceries", "eating_out", "transport"
         merchant: Merchant name search (case-insensitive, partial match)
         limit: Max results (default 50)
+        account_id: One account's ID, from monzo_list_accounts, such as one
+            child's account (default: all)
     """
     if since is not None:
         since = parse_day(since, "since")
@@ -441,6 +457,9 @@ async def monzo_list_transactions(
             if account_type:
                 conditions.append("account_type = ?")
                 params.append(account_type)
+            if account_id:
+                conditions.append("account_id = ?")
+                params.append(account_id)
             if since:
                 conditions.append("created >= ?")
                 params.append(since)
@@ -464,6 +483,7 @@ async def monzo_list_transactions(
             return format_response(
                 {
                     "account_type": account_type,
+                    "account_id": account_id,
                     "transactions": [_format_transaction(r) for r in rows],
                 }
             )
@@ -481,6 +501,7 @@ async def monzo_search_transactions(
     since: str | None = None,
     before: str | None = None,
     limit: int = 30,
+    account_id: str | None = None,
 ) -> str:
     """Search cached transactions by merchant, counterparty (payee), description, or notes.
 
@@ -490,15 +511,18 @@ async def monzo_search_transactions(
     description, and notes fields. Counterparty matching finds bank transfers
     (faster payments, p2p, bacs) by payee name.
 
-    Returns `{"account_type": ..., "transactions": [...]}`, where account_type
-    echoes the filter applied and is null when unfiltered.
+    Returns `{"account_type": ..., "account_id": ..., "transactions": [...]}`,
+    where account_type and account_id echo the filters applied and are null
+    when unfiltered. Each transaction names the account it belongs to.
 
     Args:
         query: Search term
-        account_type: "personal" or "joint" (default: all)
+        account_type: "personal", "joint", "flex" or "kids" (default: all)
         since: Start date, e.g. "2026-01-01" (inclusive)
         before: End date, e.g. "2026-02-01" (exclusive)
         limit: Max results (default 30)
+        account_id: One account's ID, from monzo_list_accounts, such as one
+            child's account (default: all)
     """
     if since is not None:
         since = parse_day(since, "since")
@@ -522,6 +546,9 @@ async def monzo_search_transactions(
             if account_type:
                 conditions.append("account_type = ?")
                 params.append(account_type)
+            if account_id:
+                conditions.append("account_id = ?")
+                params.append(account_id)
             if since:
                 conditions.append("created >= ?")
                 params.append(since)
@@ -539,6 +566,7 @@ async def monzo_search_transactions(
             return format_response(
                 {
                     "account_type": account_type,
+                    "account_id": account_id,
                     "transactions": [_format_transaction(r) for r in rows],
                 }
             )

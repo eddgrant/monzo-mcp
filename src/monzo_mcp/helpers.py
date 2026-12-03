@@ -26,12 +26,51 @@ def format_response(result: Any) -> str:
 
 # The constraint lives in the annotation so it reaches the tool schema, which
 # is what the model reads and what the server validates a call against.
-AccountType = Literal["personal", "joint"]
+AccountType = Literal["personal", "joint", "flex", "kids"]
 
-# Monzo's account `type` for each value above, and the only two the API
-# documents. Any other type (a rewards or business account) is not synced or
-# resolved, rather than being filed as personal.
-ACCOUNT_TYPES = {"uk_retail": "personal", "uk_retail_joint": "joint"}
+# Monzo's account `type` for each value above. `uk_retail` and
+# `uk_retail_joint` are the two the API documents; a Flex account and a child's
+# account (Monzo Kids) are what a parent's login also lists, and the API serves
+# their balance, pots and transactions to it. Any other type (a rewards or
+# business account) is not synced or resolved, rather than being filed as
+# personal.
+ACCOUNT_TYPES = {
+    "uk_retail": "personal",
+    "uk_retail_joint": "joint",
+    "uk_monzo_flex": "flex",
+    "uk_retail_young": "kids",
+}
+
+# What `monzo_spending` counts when it is not asked for an account. Money
+# reaches a Flex or a child's account from the current one: a Flex repayment
+# and a child's top-up are each a debit there, so counting the Flex purchase or
+# the child's spending as well would count the same money twice.
+SPENDING_ACCOUNT_TYPES = ("personal", "joint")
+
+
+def account_label(acct: dict, account_type: str) -> str:
+    """The name a balance snapshot is recorded under.
+
+    A login can hold more than one child's account, so theirs carry the
+    child's first name, which is what tells their snapshots apart.
+    """
+    label = f"Monzo {account_type.title()}"
+    names = owner_names(acct)
+    if account_type == "kids" and names:
+        label += f" ({', '.join(names)})"
+    return label
+
+
+def owner_names(acct: dict) -> list[str]:
+    """The account holders' preferred first names, as Monzo lists them."""
+    owners = acct.get("owners")
+    if not isinstance(owners, list):
+        return []
+    return [
+        o["preferred_first_name"]
+        for o in owners
+        if isinstance(o, dict) and isinstance(o.get("preferred_first_name"), str)
+    ]
 
 
 def pence_to_pounds(pence: int) -> float:

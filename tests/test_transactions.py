@@ -588,7 +588,7 @@ class TestAccountSelection(unittest.TestCase):
         result = _run(fake, _make_db())
         self.assertEqual(result["error"], "No Monzo accounts found")
 
-    def test_only_current_and_joint_accounts_are_synced(self):
+    def test_rewards_and_business_accounts_are_not_synced(self):
         # A rewards account pays its balance out to the current account, so
         # its cached rows go, open or closed. Another type's cached history is
         # kept: beyond the API's reach it could not be fetched again.
@@ -676,6 +676,104 @@ class TestAccountSelection(unittest.TestCase):
         self.assertIn("since=2026-01-01T10:00:00Z", fake.txn_calls_for("acc_p")[-1])
         # It resumed from the cache, so there is no 90-day window to report.
         self.assertNotIn("sca_note", result["details"][0])
+
+
+class TestFlexAndChildrenAccounts(unittest.TestCase):
+    """A parent's login also lists a Flex account and each child's account."""
+
+    def _file_db(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db_path = pathlib.Path(tmp.name) / "monzo.db"
+        db_conn = sqlite3.connect(db_path)
+        self.addCleanup(db_conn.close)
+        db_conn.executescript(SCHEMA)
+        return db_path, db_conn
+
+    def _reopen(self, db_path):
+        reopened = sqlite3.connect(db_path)
+        self.addCleanup(reopened.close)
+        return reopened
+
+    def test_flex_and_kids_are_synced_under_their_own_types(self):
+        db_path, db_conn = self._file_db()
+        accounts = [
+            {"id": "acc_p", "type": "uk_retail"},
+            {"id": "acc_flex", "type": "uk_monzo_flex"},
+            {
+                "id": "acc_kid",
+                "type": "uk_retail_young",
+                "owners": [{"user_id": "user_kid", "preferred_first_name": "Alex"}],
+            },
+        ]
+        fake = _FakeApi(accounts, TestAccountSelection()._txns_one_each())
+        with (
+            patch.object(transaction_tools.api, "get", fake.get),
+            patch.object(transaction_tools, "get_db", return_value=db_conn),
+        ):
+            result = transaction_tools.run_sync()
+
+        self.assertEqual(result["accounts_synced"], 3)
+        self.assertNotIn("skipped_account_type", str(result["details"]))
+        reopened = self._reopen(db_path)
+        self.assertEqual(
+            dict(reopened.execute("SELECT id, account_type FROM monzo_transactions")),
+            {"tx_acc_p": "personal", "tx_acc_flex": "flex", "tx_acc_kid": "kids"},
+        )
+        self.assertEqual(
+            {r[0] for r in reopened.execute("SELECT name FROM balances")},
+            {"Monzo Personal", "Monzo Flex", "Monzo Kids (Alex)"},
+        )
+
+    def test_rows_cached_as_personal_take_their_accounts_type(self):
+        # Before these types were synced, every unmapped account was filed as
+        # personal. Rows beyond the API's reach are never fetched again, so
+        # only relabelling by account ID corrects them.
+        db_path, db_conn = self._file_db()
+        db_conn.execute(
+            "INSERT INTO monzo_transactions (id, account_id, account_type, created, amount) "
+            "VALUES ('old_flex', 'acc_flex', 'personal', '2025-01-01T10:00:00Z', -100)"
+        )
+        db_conn.commit()
+        accounts = [{"id": "acc_flex", "type": "uk_monzo_flex"}]
+        fake = _FakeApi(accounts, lambda acct, since, n: [])
+        with (
+            patch.object(transaction_tools.api, "get", fake.get),
+            patch.object(transaction_tools, "get_db", return_value=db_conn),
+        ):
+            transaction_tools.run_sync()
+
+        row = self._reopen(db_path).execute(
+            "SELECT account_type FROM monzo_transactions WHERE id = 'old_flex'"
+        )
+        self.assertEqual(row.fetchone()[0], "flex")
+
+    def test_a_hold_is_not_matched_with_another_childs_charge(self):
+        # Two children buying the same thing at the same shop minutes apart is
+        # two purchases, whichever has settled.
+        db_path, db_conn = self._file_db()
+        accounts = [
+            {"id": "acc_kid_a", "type": "uk_retail_young"},
+            {"id": "acc_kid_b", "type": "uk_retail_young"},
+        ]
+
+        def txns_for(acct, since, n):
+            if since and since.startswith("tx_"):
+                return []
+            if acct == "acc_kid_a":
+                return [_mk("tx_a", amount=-300, created="2026-02-01T10:00:00Z", settled="")]
+            return [_mk("tx_b", amount=-300, created="2026-02-01T10:02:00Z", settled="2026-02-01")]
+
+        fake = _FakeApi(accounts, txns_for)
+        with (
+            patch.object(transaction_tools.api, "get", fake.get),
+            patch.object(transaction_tools, "get_db", return_value=db_conn),
+        ):
+            result = transaction_tools.run_sync()
+
+        self.assertEqual(result["duplicates_removed"], 0)
+        ids = {r[0] for r in self._reopen(db_path).execute("SELECT id FROM monzo_transactions")}
+        self.assertEqual(ids, {"tx_a", "tx_b"})
 
 
 class TestAnUnreadableResponseIsNotAnSCAPrompt(unittest.TestCase):

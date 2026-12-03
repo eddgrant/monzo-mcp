@@ -31,5 +31,13 @@ class AccountNotFound(MonzoError, ValueError):
     """
 
 
+class AmbiguousAccount(MonzoError, ValueError):
+    """More than one open account of the type a tool was asked for.
+
+    A parent's login lists each child's account under one type, so a tool
+    that acts on a single account is told which by its ID.
+    """
+
+
 class InvalidDateError(MonzoError, ValueError):
     """A date or month argument a tool will not query with."""

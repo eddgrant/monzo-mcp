@@ -137,7 +137,46 @@ class TestAccountEcho(unittest.TestCase):
         result = _call(
             transaction_tools.monzo_search_transactions, db, query="zzz", account_type="joint"
         )
-        self.assertEqual(result, {"account_type": "joint", "transactions": []})
+        self.assertEqual(result, {"account_type": "joint", "account_id": None, "transactions": []})
+
+
+class TestAccountIdFilter(unittest.TestCase):
+    """Two children's accounts share a type, so only the ID tells them apart."""
+
+    def _seed_two_children(self, db):
+        for txn_id, account_id in (("tx_kid_a", "acc_kid_a"), ("tx_kid_b", "acc_kid_b")):
+            db.execute(
+                """INSERT INTO monzo_transactions
+                   (id, account_id, account_type, created, amount, currency, description,
+                    merchant_name, category, notes, settled)
+                   VALUES (?, ?, 'kids', '2026-02-01T10:00:00Z', -500, 'GBP',
+                           'TUCK SHOP', 'Tuck Shop', 'shopping', '', '2026-02-01')""",
+                (txn_id, account_id),
+            )
+
+    def test_list_filters_to_one_account_and_says_so(self):
+        db = _make_db()
+        self._seed_two_children(db)
+        result = _call(transaction_tools.monzo_list_transactions, db, account_id="acc_kid_b")
+        self.assertEqual(result["account_id"], "acc_kid_b")
+        self.assertEqual(
+            [(t["id"], t["account_id"]) for t in result["transactions"]],
+            [("tx_kid_b", "acc_kid_b")],
+        )
+
+    def test_search_filters_to_one_account(self):
+        db = _make_db()
+        self._seed_two_children(db)
+        result = _call(
+            transaction_tools.monzo_search_transactions, db, query="tuck", account_id="acc_kid_a"
+        )
+        self.assertEqual([t["id"] for t in result["transactions"]], ["tx_kid_a"])
+
+    def test_a_type_alone_still_covers_every_account_of_it(self):
+        db = _make_db()
+        self._seed_two_children(db)
+        result = _call(transaction_tools.monzo_list_transactions, db, account_type="kids")
+        self.assertEqual({t["id"] for t in result["transactions"]}, {"tx_kid_a", "tx_kid_b"})
 
 
 class TestListCounterparty(unittest.TestCase):

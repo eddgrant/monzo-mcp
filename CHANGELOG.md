@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Flex and children's accounts are synced and resolved, as `account_type` `flex` (Monzo's `uk_monzo_flex`) and `kids` (`uk_retail_young`). A parent's login lists each child's account and the API serves its balance, pots and transactions. Rows cached as `personal` from these accounts by a version before 0.10.0 take the account's type on the next sync.
+- An `account_id` argument on `monzo_get_balance`, `monzo_list_pots`, `monzo_list_transactions`, `monzo_search_transactions` and `monzo_spending`, which picks one account. Results echo it, and each listed transaction carries its `account_id`. `monzo_list_accounts` lists each account's holders by first name, which tells children's accounts apart.
+
+### Changed
+
+- `monzo_get_balance` and `monzo_list_pots` refuse an `account_type` that names more than one open account, such as `kids` with two children, and list the IDs to choose from. They took the first account Monzo listed. Their results now carry `account_id`.
+- `monzo_spending` called without `account_type` or `account_id` counts the personal and joint accounts, as before, and not Flex or children's accounts: a Flex repayment and a child's top-up are already debits on the current account. Ask for `flex`, `kids` or an `account_id` to see that spending.
+- The auth-hold dedup matches a pending charge only with a settled one on the same account.
+
 ### Fixed
 
 - A sync of an account with nothing cached, outside the 5 minutes after approving a login in the Monzo app, fetches the last 89 days. It fell back to midnight 90 days ago, a start Monzo refuses outside that window, so it fetched nothing and asked for the login to be approved again.

@@ -439,3 +439,57 @@ class TestAccountEcho(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _row(txn_id, account_id, account_type, created, amount, merchant, category="shopping"):
+    return (
+        txn_id,
+        account_id,
+        account_type,
+        created,
+        amount,
+        "GBP",
+        merchant.upper(),
+        merchant,
+        category,
+        "",
+        created[:10],
+    )
+
+
+# A Flex purchase is repaid from the current account and a child's spending was
+# topped up from it, so each pound below appears once in the current account
+# and once in the account it went to.
+LINKED_ACCOUNT_TXNS = [
+    _row("p_repay", "acc_p", "personal", "2026-02-05T09:00:00Z", -6000, "Monzo Flex", "transfers"),
+    _row("p_topup", "acc_p", "personal", "2026-02-06T09:00:00Z", -1000, "Allowance", "transfers"),
+    _row("flex_buy", "acc_flex", "flex", "2026-02-02T09:00:00Z", -6000, "Gadget Shop"),
+    _row("kid_a_buy", "acc_kid_a", "kids", "2026-02-07T09:00:00Z", -700, "Tuck Shop"),
+    _row("kid_b_buy", "acc_kid_b", "kids", "2026-02-08T09:00:00Z", -300, "Book Shop"),
+    _row("kid_a_jan", "acc_kid_a", "kids", "2026-01-07T09:00:00Z", -200, "Tuck Shop"),
+]
+
+
+class TestLinkedAccountsAreNotCountedTwice(unittest.TestCase):
+    def test_unfiltered_spending_counts_personal_and_joint_only(self):
+        result = run_spending(make_db(LINKED_ACCOUNT_TXNS), month="2026-02")
+        self.assertIsNone(result["account_type"])
+        self.assertEqual(result["grand_total"], 70.0)
+        self.assertNotIn("Gadget Shop", [m["merchant"] for m in result["top_merchants"]])
+
+    def test_flex_spending_is_there_when_asked_for(self):
+        result = run_spending(make_db(LINKED_ACCOUNT_TXNS), month="2026-02", account_type="flex")
+        self.assertEqual(result["grand_total"], 60.0)
+        self.assertEqual([m["merchant"] for m in result["top_merchants"]], ["Gadget Shop"])
+
+    def test_kids_covers_every_child_and_an_id_picks_one(self):
+        both = run_spending(make_db(LINKED_ACCOUNT_TXNS), month="2026-02", account_type="kids")
+        self.assertEqual(both["grand_total"], 10.0)
+        one = run_spending(make_db(LINKED_ACCOUNT_TXNS), month="2026-02", account_id="acc_kid_b")
+        self.assertEqual((one["account_id"], one["grand_total"]), ("acc_kid_b", 3.0))
+
+    def test_vs_previous_compares_the_same_account(self):
+        # Today is pinned to 2026-02-15, so an unmonthed call compares with January.
+        result = run_spending(make_db(LINKED_ACCOUNT_TXNS), account_id="acc_kid_a")
+        self.assertEqual(result["grand_total"], 7.0)
+        self.assertEqual(result["vs_previous"]["previous_total"], 2.0)

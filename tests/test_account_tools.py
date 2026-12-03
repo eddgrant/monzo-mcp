@@ -22,7 +22,24 @@ ACCOUNTS = [
 
 REWARDS = {"id": "acc_rewards", "type": "uk_rewards", "closed": False}
 
+FLEX = {"id": "acc_flex", "type": "uk_monzo_flex", "closed": False}
+KID_A = {
+    "id": "acc_kid_a",
+    "type": "uk_retail_young",
+    "closed": False,
+    "owners": [{"user_id": "user_a", "preferred_first_name": "Alex"}],
+}
+KID_B = {
+    "id": "acc_kid_b",
+    "type": "uk_retail_young",
+    "closed": False,
+    "owners": [{"user_id": "user_b", "preferred_first_name": "Sam"}],
+}
+
 POTS = {
+    "acc_flex": [],
+    "acc_kid_a": [{"id": "pot_kid_a", "name": "Bike Fund", "balance": 2500}],
+    "acc_kid_b": [{"id": "pot_kid_b", "name": "Holiday Money", "balance": 1000}],
     "acc_rewards": [{"id": "pot_wrong", "name": "Wrong Account", "balance": 100}],
     "acc_personal": [],
     "acc_joint": [
@@ -36,6 +53,8 @@ POTS = {
 def _fake_get(path):
     if path == "/accounts":
         return {"accounts": ACCOUNTS}
+    if path.startswith("/balance"):
+        return {"balance": 1234, "currency": "GBP"}
     account_id = path.split("current_account_id=")[1]
     return {"pots": POTS[account_id]}
 
@@ -77,7 +96,9 @@ class TestListPots(unittest.TestCase):
         # The failure this guards: a bare [] reads as "no pots anywhere" rather
         # than "no pots on the account that was actually resolved".
         result = _call(account_tools.monzo_list_pots, account_type="personal")
-        self.assertEqual(result, {"account_type": "personal", "pots": []})
+        self.assertEqual(
+            result, {"account_type": "personal", "account_id": "acc_personal", "pots": []}
+        )
 
     def test_deleted_pots_are_excluded(self):
         result = _call(account_tools.monzo_list_pots, account_type="joint")
@@ -104,7 +125,7 @@ class TestListPots(unittest.TestCase):
         schema = next(t for t in asyncio.run(mcp.list_tools()) if t.name == "monzo_list_pots")
         self.assertEqual(
             schema.input_schema["properties"]["account_type"]["enum"],
-            ["personal", "joint"],
+            ["personal", "joint", "flex", "kids"],
         )
         with self.assertRaises(Exception) as caught:
             asyncio.run(mcp.call_tool("monzo_list_pots", {"account_type": "savings"}))
@@ -117,7 +138,9 @@ class TestOtherAccountTypes(unittest.TestCase):
     def test_personal_never_resolves_to_another_account_type(self):
         with patch(f"{__name__}.ACCOUNTS", [REWARDS, *ACCOUNTS]):
             result = _call(account_tools.monzo_list_pots, account_type="personal")
-        self.assertEqual(result, {"account_type": "personal", "pots": []})
+        self.assertEqual(
+            result, {"account_type": "personal", "account_id": "acc_personal", "pots": []}
+        )
 
     def test_listing_names_another_type_as_monzo_does(self):
         with patch(f"{__name__}.ACCOUNTS", [REWARDS, *ACCOUNTS]):
@@ -126,6 +149,54 @@ class TestOtherAccountTypes(unittest.TestCase):
             [(a["id"], a["type"]) for a in result],
             [("acc_rewards", "uk_rewards"), ("acc_personal", "personal"), ("acc_joint", "joint")],
         )
+
+
+class TestFlexAndChildrenAccounts(unittest.TestCase):
+    """A parent's login lists a Flex account and each child's account too."""
+
+    def setUp(self):
+        accounts = patch(f"{__name__}.ACCOUNTS", [*ACCOUNTS, FLEX, KID_A, KID_B])
+        accounts.start()
+        self.addCleanup(accounts.stop)
+
+    def test_listing_names_flex_and_kids_with_their_holders(self):
+        result = _call(account_tools.monzo_list_accounts)
+        by_id = {a["id"]: a for a in result}
+        self.assertEqual(by_id["acc_flex"]["type"], "flex")
+        self.assertEqual(
+            [(by_id[i]["type"], by_id[i]["owners"]) for i in ("acc_kid_a", "acc_kid_b")],
+            [("kids", ["Alex"]), ("kids", ["Sam"])],
+        )
+
+    def test_the_one_flex_account_resolves_by_type(self):
+        result = _call(account_tools.monzo_get_balance, account_type="flex")
+        self.assertEqual((result["account_type"], result["account_id"]), ("flex", "acc_flex"))
+
+    def test_a_type_with_two_accounts_is_refused_naming_both(self):
+        """Answering for the first child Monzo lists would be a plausible wrong answer."""
+        with self.assertRaises(Exception) as caught:
+            _call(account_tools.monzo_list_pots, account_type="kids")
+        said = str(caught.exception)
+        for expected in ("account_id", "acc_kid_a (Alex)", "acc_kid_b (Sam)"):
+            self.assertIn(expected, said)
+
+    def test_an_account_id_picks_one_child(self):
+        saved = []
+        result = _call(account_tools.monzo_list_pots, saved=saved, account_id="acc_kid_b")
+        self.assertEqual(result["account_id"], "acc_kid_b")
+        self.assertEqual([p["name"] for p in result["pots"]], ["Holiday Money"])
+        self.assertEqual(saved, [("kids", "Holiday Money", 1000)])
+
+    def test_a_childs_balance_snapshot_carries_their_name(self):
+        saved = []
+        _call(account_tools.monzo_get_balance, saved=saved, account_id="acc_kid_a")
+        self.assertEqual(saved, [("kids", "Monzo Kids (Alex)", 1234)])
+
+    def test_an_account_id_outside_the_synced_types_is_refused(self):
+        with patch(f"{__name__}.ACCOUNTS", [REWARDS, *ACCOUNTS]):
+            with self.assertRaises(Exception) as caught:
+                _call(account_tools.monzo_get_balance, account_id="acc_rewards")
+        self.assertIn("acc_rewards", str(caught.exception))
 
 
 if __name__ == "__main__":

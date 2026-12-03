@@ -266,7 +266,7 @@ class TestTheSchemaAdvertisesTheAccountTypes(unittest.TestCase):
     the constraint removed, and only this one fails. Measured by mutation.
     """
 
-    def test_every_tool_taking_account_type_declares_the_two_values(self):
+    def test_every_tool_taking_account_type_declares_the_four_values(self):
         for name, tool in sorted(_TOOLS.items()):
             schema = tool.input_schema.get("properties", {}).get("account_type")
             if schema is None:
@@ -277,7 +277,7 @@ class TestTheSchemaAdvertisesTheAccountTypes(unittest.TestCase):
                 enums = [b["enum"] for b in branches if "enum" in b]
                 self.assertEqual(
                     enums,
-                    [["personal", "joint"]],
+                    [["personal", "joint", "flex", "kids"]],
                     f"{name} does not constrain account_type in its schema",
                 )
 
