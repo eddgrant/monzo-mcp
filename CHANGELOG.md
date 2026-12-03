@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A sync of an account with nothing cached, outside the 5 minutes after approving a login in the Monzo app, fetches the last 89 days. It fell back to midnight 90 days ago, a start Monzo refuses outside that window, so it fetched nothing and asked for the login to be approved again.
+
 ## [0.13.0] - 2026-11-06
 
 ### Changed

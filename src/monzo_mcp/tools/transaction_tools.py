@@ -21,6 +21,12 @@ from ..mcp_instance import mcp
 logger = logging.getLogger(__name__)
 
 SCA_REQUIRED_NOTE = "SCA required - approve in Monzo app"
+
+# How far back a refused start falls back to on an empty cache. Outside the
+# SCA window Monzo serves less than 90 days: a start of exactly 90 days ago is
+# refused with a 403, so a fallback of 90 days was refused every time. Midnight
+# 89 days ago stays a day inside the limit.
+FALLBACK_DAYS = 89
 # In the sync_log row's notes. An SCA refusal is logged ok, so the status
 # alone cannot tell an empty cache it was refused rather than empty.
 SCA_REQUIRED_MARK = "sca_required"
@@ -182,7 +188,7 @@ def run_sync(account_type: str | None = None, since: str | None = None) -> dict:
                             (acct_id,),
                         ).fetchone()[0]
                         fallback = last_sync or (
-                            datetime.now(timezone.utc) - timedelta(days=90)
+                            datetime.now(timezone.utc) - timedelta(days=FALLBACK_DAYS)
                         ).strftime("%Y-%m-%dT00:00:00Z")
                         try:
                             txns = api.get(

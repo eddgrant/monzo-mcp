@@ -434,6 +434,22 @@ class TestScaFallback(unittest.TestCase):
         self.assertNotIn("since_note", result["details"][0])
         self.assertEqual(len(fake.txn_calls_for("acc_1")), 2)  # initial + fallback
 
+    def test_the_fallback_start_is_inside_the_90_days_monzo_serves(self):
+        # Outside the SCA window Monzo refuses a start of exactly 90 days ago,
+        # so a fallback there met a second refusal and fetched nothing.
+        def txns_for(acct, since, n):
+            if n == 1:
+                raise MonzoSCAError("SCA required")
+            return []
+
+        fake = _FakeApi([{"id": "acc_1", "type": "uk_retail"}], txns_for)
+        _run(fake, _make_db())
+
+        fallback = parse_qs(urlparse(fake.txn_calls_for("acc_1")[1]).query)["since"][0]
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(fallback)
+        self.assertLess(age, timedelta(days=90))
+        self.assertGreater(age, timedelta(days=88))
+
     def test_sca_on_both_fetches_records_approval_note(self):
         def txns_for(acct, since, n):
             raise MonzoSCAError("SCA required")
